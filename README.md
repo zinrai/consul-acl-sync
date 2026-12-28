@@ -64,9 +64,9 @@ not know is an error.
 - A token gets exactly the declared policies. Roles, service identities, node
   identities and templated policies cannot be declared, so a token that has any
   is a difference, and `-apply` removes them.
-- A token whose secret differs, or that is local or expires, is a difference.
-  Consul does not let an update change these, so `-apply` does not end with `0`.
-  Delete the token, and `-apply` creates it as declared.
+- A token whose secret differs is a difference. Consul does not let an update
+  change a secret, so `-apply` ends with an error. Delete the token, and `-apply`
+  creates it with the declared secret.
 - A secret is never printed; everything else that changes is.
 - Rules are compared as they are written, whitespace included. The order of
   `policies` and `datacenters` makes no difference.

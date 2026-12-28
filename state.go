@@ -28,8 +28,6 @@ type storedToken struct {
 	AccessorID        string
 	SecretID          string
 	Description       string
-	Local             bool
-	ExpirationTime    string
 	Policies          []policyLink
 	Roles             []struct{ Name string }
 	ServiceIdentities []struct{ ServiceName string }

@@ -94,12 +94,6 @@ func tokenDifferences(current storedToken, desired token) []string {
 	if current.SecretID != desired.SecretID {
 		differences = append(differences, "secret_id differs")
 	}
-	if current.Local {
-		differences = append(differences, "local -> global")
-	}
-	if current.ExpirationTime != "" {
-		differences = append(differences, "expires "+current.ExpirationTime+" -> never")
-	}
 	// Not ignored: the input cannot declare them, and any update of the token
 	// removes them.
 	for _, grant := range current.undeclarableGrants() {

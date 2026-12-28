@@ -21,7 +21,7 @@ func TestPlan(t *testing.T) {
 			{AccessorID: "wider", SecretID: "s", Policies: []policyLink{{"a"}, {"b"}}},
 			{AccessorID: "role", SecretID: "s", Roles: []struct{ Name string }{{"ops"}}, ServiceIdentities: []struct{ ServiceName string }{{"web"}},
 				NodeIdentities: []struct{ NodeName string }{{"n1"}}, TemplatedPolicies: []struct{ TemplateName string }{{"builtin/dns"}}},
-			{AccessorID: "fixed", SecretID: "old", Local: true, ExpirationTime: "T"},
+			{AccessorID: "fixed", SecretID: "old"},
 			{AccessorID: "stray", Description: "d"},
 		},
 	}
@@ -47,7 +47,7 @@ func TestPlan(t *testing.T) {
 		{create, desired.Tokens[0], "", []string{"policies [new]"}},
 		{update, desired.Tokens[2], "wider", []string{"policies [a b] -> [a]"}},
 		{update, desired.Tokens[3], "role", []string{"role ops -> none", "service identity web -> none", "node identity n1 -> none", "templated policy builtin/dns -> none"}},
-		{update, desired.Tokens[4], "fixed", []string{"secret_id differs", "local -> global", "expires T -> never"}},
+		{update, desired.Tokens[4], "fixed", []string{"secret_id differs"}},
 	}
 	wantUnmanaged := []string{"policy stray", `token stray ("d")`}
 	changes, unmanaged := plan(current, desired)
