@@ -82,8 +82,8 @@ func tokenChanges(current []storedToken, desired []token) []change {
 	return changes
 }
 
-// Not every field: the output ends up in logs, where the secret must not.
 func tokenDetails(t token) []string {
+	// Not every field: the output ends up in logs, where the secret must not.
 	return []string{fmt.Sprintf("policies %v", t.Policies)}
 }
 

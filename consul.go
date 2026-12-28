@@ -63,9 +63,9 @@ func (c *consul) readPolicies(ctx context.Context) ([]storedPolicy, error) {
 	return policies, nil
 }
 
-// Not check-and-set: the ACL API has none, and accepts an update that is based
-// on an old version.
 func (c *consul) apply(ctx context.Context, change change) error {
+	// Not check-and-set: the ACL API has none, and accepts an update that is
+	// based on an old version.
 	switch desired := change.desired.(type) {
 	case policy:
 		return c.put(ctx, resourcePath("acl/policy", change), policyBody(desired))
