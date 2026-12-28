@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-func TestPlan(t *testing.T) {
+func TestPlanListsChangesAndUnmanaged(t *testing.T) {
 	current := state{
 		policies: []storedPolicy{
 			{ID: globalManagementPolicyID, Name: "global-management"},
