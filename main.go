@@ -6,13 +6,6 @@ import (
 	"os"
 )
 
-// Injected at build time by goreleaser via -ldflags -X.
-var (
-	version = "dev"
-	commit  = "none"
-	date    = "unknown"
-)
-
 func main() {
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, "consul-acl-sync:", err)
@@ -32,7 +25,7 @@ func run() error {
 	flag.Parse()
 
 	if showVersion {
-		fmt.Printf("consul-acl-sync %s (commit %s, built %s)\n", version, commit, date)
+		printVersion()
 		return nil
 	}
 
