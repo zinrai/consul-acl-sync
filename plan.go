@@ -90,7 +90,7 @@ func tokenDetails(t token) []string {
 func tokenDifferences(current storedToken, desired token) []string {
 	differences := descriptionDifference(current.Description, desired.Description)
 	differences = append(differences, setDifference("policies", current.policyNames(), desired.Policies)...)
-	// Not printed with their values: the output ends up in logs.
+	// Not printed with the two secrets: the output ends up in logs.
 	if current.SecretID != desired.SecretID {
 		differences = append(differences, "secret_id differs")
 	}
