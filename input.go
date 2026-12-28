@@ -76,22 +76,6 @@ func validateTokens(tokens []token) error {
 			return fmt.Errorf("token %s is declared twice", t.AccessorID)
 		}
 		seen[t.AccessorID] = true
-		// Not left to Consul: it stores the name once, and every run would report
-		// a difference.
-		if name, repeated := repeatedName(t.Policies); repeated {
-			return fmt.Errorf("token %s names policy %s twice", t.AccessorID, name)
-		}
 	}
 	return nil
-}
-
-func repeatedName(names []string) (string, bool) {
-	seen := map[string]bool{}
-	for _, name := range names {
-		if seen[name] {
-			return name, true
-		}
-		seen[name] = true
-	}
-	return "", false
 }
