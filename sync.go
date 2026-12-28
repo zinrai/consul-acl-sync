@@ -18,8 +18,8 @@ func sync(ctx context.Context, c *consul, in io.Reader, out io.Writer, apply boo
 	if err := applyChanges(ctx, c, changes); err != nil {
 		return false, err
 	}
-	// Not concluded from the answers to the writes: Consul can
-	// accept one without storing what the input declares.
+	// Not concluded from the answers to the writes: an accepted write does not
+	// show that what is stored matches the input.
 	_, differs, err = compare(ctx, c, out, desired)
 	return differs, err
 }
