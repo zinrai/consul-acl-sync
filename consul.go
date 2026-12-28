@@ -2,143 +2,145 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
+	"time"
 )
 
-// ConsulClient is a client for the Consul ACL HTTP API.
-type ConsulClient struct {
+const requestTimeout = 30 * time.Second
+
+type consul struct {
+	client *http.Client
 	addr   string
 	token  string
-	client *http.Client
 }
 
-func NewConsulClient(addr, token string) *ConsulClient {
-	if addr == "" {
-		addr = "http://127.0.0.1:8500"
+func newConsul(addr, token string) *consul {
+	// Not rejected: the consul CLI accepts CONSUL_HTTP_ADDR without a scheme.
+	if !strings.Contains(addr, "://") {
+		addr = "http://" + addr
 	}
-	addr = strings.TrimRight(addr, "/")
-	return &ConsulClient{addr: addr, token: token, client: &http.Client{}}
+	return &consul{
+		client: &http.Client{Timeout: requestTimeout},
+		addr:   strings.TrimRight(addr, "/"),
+		token:  token,
+	}
 }
 
-func (c *ConsulClient) do(method, path string, body, out interface{}) error {
-	var reader io.Reader
-	if body != nil {
-		b, err := json.Marshal(body)
-		if err != nil {
-			return err
-		}
-		reader = bytes.NewReader(b)
-	}
-
-	req, err := http.NewRequest(method, c.addr+path, reader)
+func (c *consul) readAll(ctx context.Context) (state, error) {
+	policies, err := c.readPolicies(ctx)
 	if err != nil {
-		return err
+		return state{}, err
 	}
-	req.Header.Set("Content-Type", "application/json")
-	if c.token != "" {
-		req.Header.Set("X-Consul-Token", c.token)
+	var tokens []storedToken
+	if err := c.get(ctx, "acl/tokens", &tokens); err != nil {
+		return state{}, err
 	}
-
-	resp, err := c.client.Do(req)
-	if err != nil {
-		return fmt.Errorf("request to %s failed: %w", path, err)
+	// Not compared: every declared secret would seem to differ.
+	if slices.ContainsFunc(tokens, func(t storedToken) bool { return t.SecretID == hiddenSecretID }) {
+		return state{}, errors.New("the token cannot read secret IDs, which takes acl:write")
 	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		b, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("%s %s returned %d: %s", method, path, resp.StatusCode, strings.TrimSpace(string(b)))
-	}
-	if out != nil {
-		return json.NewDecoder(resp.Body).Decode(out)
-	}
-	return nil
+	return state{policies, tokens}, nil
 }
 
-// ListPolicies returns all policies. The list endpoint does not include Rules,
-// so PolicyRules fills them in per policy.
-func (c *ConsulClient) ListPolicies() ([]consulPolicy, error) {
-	var policies []consulPolicy
-	if err := c.do(http.MethodGet, "/v1/acl/policies", nil, &policies); err != nil {
+func (c *consul) readPolicies(ctx context.Context) ([]storedPolicy, error) {
+	var policies []storedPolicy
+	if err := c.get(ctx, "acl/policies", &policies); err != nil {
 		return nil, err
+	}
+	// Not taken from the list alone: it leaves out the rules.
+	for i := range policies {
+		if err := c.get(ctx, "acl/policy/"+policies[i].ID, &policies[i]); err != nil {
+			return nil, err
+		}
 	}
 	return policies, nil
 }
 
-// PolicyRules fetches a single policy so its Rules can be compared.
-func (c *ConsulClient) PolicyRules(id string) (consulPolicy, error) {
-	var p consulPolicy
-	if err := c.do(http.MethodGet, "/v1/acl/policy/"+id, nil, &p); err != nil {
-		return consulPolicy{}, err
+// Not check-and-set, unlike a KV write: the ACL API has none, and accepts an
+// update that is based on an old version.
+func (c *consul) apply(ctx context.Context, change change) error {
+	switch desired := change.desired.(type) {
+	case policy:
+		return c.put(ctx, resourcePath("acl/policy", change), policyBody(desired))
+	case token:
+		return c.put(ctx, resourcePath("acl/token", change), newTokenBody(desired))
 	}
-	return p, nil
+	return fmt.Errorf("cannot write a %T", change.desired)
 }
 
-// ListTokens returns all tokens. Each entry already carries its policy links.
-func (c *ConsulClient) ListTokens() ([]consulToken, error) {
-	var tokens []consulToken
-	if err := c.do(http.MethodGet, "/v1/acl/tokens", nil, &tokens); err != nil {
+func resourcePath(endpoint string, change change) string {
+	if change.action == create {
+		return endpoint
+	}
+	return endpoint + "/" + change.storedID
+}
+
+type policyBody struct {
+	Name        string
+	Description string
+	Rules       string
+	Datacenters []string
+}
+
+type tokenBody struct {
+	AccessorID  string
+	SecretID    string
+	Description string
+	Policies    []policyLink
+}
+
+func newTokenBody(t token) tokenBody {
+	body := tokenBody{AccessorID: t.AccessorID, SecretID: t.SecretID, Description: t.Description, Policies: []policyLink{}}
+	for _, name := range t.Policies {
+		body.Policies = append(body.Policies, policyLink{name})
+	}
+	return body
+}
+
+func (c *consul) get(ctx context.Context, path string, result any) error {
+	body, err := c.send(ctx, http.MethodGet, path, nil)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(body, result)
+}
+
+func (c *consul) put(ctx context.Context, path string, payload any) error {
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	_, err = c.send(ctx, http.MethodPut, path, bytes.NewReader(encoded))
+	return err
+}
+
+func (c *consul) send(ctx context.Context, method, path string, payload io.Reader) ([]byte, error) {
+	request, err := http.NewRequestWithContext(ctx, method, c.addr+"/v1/"+path, payload)
+	if err != nil {
 		return nil, err
 	}
-	return tokens, nil
-}
-
-type policyRequest struct {
-	ID          string   `json:"ID,omitempty"`
-	Name        string   `json:"Name"`
-	Description string   `json:"Description,omitempty"`
-	Rules       string   `json:"Rules"`
-	Datacenters []string `json:"Datacenters,omitempty"`
-}
-
-func (c *ConsulClient) CreatePolicy(p Policy) error {
-	body := policyRequest{Name: p.Name, Description: p.Description, Rules: p.Rules, Datacenters: p.Datacenters}
-	return c.do(http.MethodPut, "/v1/acl/policy", body, nil)
-}
-
-func (c *ConsulClient) UpdatePolicy(id string, p Policy) error {
-	body := policyRequest{ID: id, Name: p.Name, Description: p.Description, Rules: p.Rules, Datacenters: p.Datacenters}
-	return c.do(http.MethodPut, "/v1/acl/policy/"+id, body, nil)
-}
-
-type tokenRequest struct {
-	AccessorID  string              `json:"AccessorID,omitempty"`
-	SecretID    string              `json:"SecretID,omitempty"`
-	Description string              `json:"Description,omitempty"`
-	Policies    []policyLinkRequest `json:"Policies"`
-}
-
-type policyLinkRequest struct {
-	Name string `json:"Name"`
-}
-
-// tokenBody builds a token request. Consul resolves policy links by name, so
-// the policies created earlier in the same run are already resolvable.
-func tokenBody(t Token) tokenRequest {
-	links := make([]policyLinkRequest, 0, len(t.Policies))
-	for _, name := range t.Policies {
-		links = append(links, policyLinkRequest{Name: name})
+	if c.token != "" {
+		request.Header.Set("X-Consul-Token", c.token)
 	}
-	return tokenRequest{
-		AccessorID:  t.AccessorID,
-		SecretID:    t.SecretID,
-		Description: t.Description,
-		Policies:    links,
+
+	response, err := c.client.Do(request)
+	if err != nil {
+		return nil, err
 	}
-}
-
-func (c *ConsulClient) CreateToken(t Token) error {
-	return c.do(http.MethodPut, "/v1/acl/token", tokenBody(t), nil)
-}
-
-// UpdateToken addresses the token by AccessorID in the path. SecretID is
-// omitted because it is immutable after creation.
-func (c *ConsulClient) UpdateToken(t Token) error {
-	body := tokenBody(t)
-	body.SecretID = ""
-	return c.do(http.MethodPut, "/v1/acl/token/"+t.AccessorID, body, nil)
+	defer response.Body.Close()
+	body, err := io.ReadAll(response.Body)
+	if err != nil {
+		return nil, err
+	}
+	if response.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("%s: consul returned %d: %s", path, response.StatusCode, strings.TrimSpace(string(body)))
+	}
+	return body, nil
 }
